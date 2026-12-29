@@ -32,12 +32,20 @@ func (discoverCmd) Run(ctx context.Context, args []string, invocation Invocation
 
 	params := protocol.DiscoverParams{Transport: *transport, TimeoutSeconds: *timeout}
 	fmt.Fprintf(invocation.Out, "%-20s %-22s %-8s %s\n", "ADDRESS", "NAME", "RSSI", "TRANSPORT")
-	return c.Stream(ctx, protocol.MethodDiscover, params, func(ev map[string]any) {
+	// Keep streaming valid devices, but report the first dropped event after the scan.
+	var decodeErr error
+	err = c.Stream(ctx, protocol.MethodDiscover, params, func(ev map[string]any) {
 		var d protocol.Device
 		if err := client.Decode(ev, &d); err != nil {
-			fmt.Fprintf(invocation.Out, "(decode error: %v)\n", err)
+			if decodeErr == nil {
+				decodeErr = fmt.Errorf("decode discovery event: %w", err)
+			}
 			return
 		}
 		fmt.Fprintf(invocation.Out, "%-20s %-22s %-8d %s\n", d.Address, d.Name, d.RSSI, d.Transport)
 	})
+	if err != nil {
+		return err
+	}
+	return decodeErr
 }
