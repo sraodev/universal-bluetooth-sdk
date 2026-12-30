@@ -35,8 +35,12 @@ type baseFlags struct {
 	timeout time.Duration
 }
 
-func bindBase(fs *flag.FlagSet, b *baseFlags) {
-	fs.StringVar(&b.socket, "socket", defaultSocket(), "ubtd socket path")
+func (i Invocation) socketFlag(fs *flag.FlagSet) *string {
+	return fs.String("socket", defaultSocket(), i.Identity.Daemon()+" socket path")
+}
+
+func (i Invocation) bindBase(fs *flag.FlagSet, b *baseFlags) {
+	fs.StringVar(&b.socket, "socket", defaultSocket(), i.Identity.Daemon()+" socket path")
 	fs.DurationVar(&b.timeout, "timeout", 10*time.Second, "request timeout")
 }
 

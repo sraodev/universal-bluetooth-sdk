@@ -9,6 +9,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/toolrunner"
 
 	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/client"
+	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/identity"
 	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/tools"
 	"github.com/sraodev/bluetooth-service-rfcomm-python/sdk/go/pkg/protocol"
 )
@@ -20,6 +21,11 @@ import (
 // command would use. dryRun=true stubs the only mutating tool
 // (send_payload) so the model can finish planning without side effects.
 func BuildSpecs(c *client.Client, dryRun bool) *tools.Registry {
+	return BuildSpecsFor(identity.DefaultDaemon, c, dryRun)
+}
+
+// BuildSpecsFor names the configured daemon in the shared tool descriptions.
+func BuildSpecsFor(daemon string, c *client.Client, dryRun bool) *tools.Registry {
 	send := tools.New[SendInput](
 		"send_payload",
 		"MUTATING: deliver a UTF-8 payload to a peer. In dry-run mode this does not contact the daemon and returns a synthetic result instead.",
@@ -47,21 +53,21 @@ func BuildSpecs(c *client.Client, dryRun bool) *tools.Registry {
 	reg := tools.NewRegistry()
 	reg.Add(tools.New[struct{}](
 		"ping_daemon",
-		"Round-trip a Ping to ubtd. Useful as a liveness check or to estimate clock skew before doing anything time-sensitive.",
+		"Round-trip a Ping to "+daemon+". Useful as a liveness check or to estimate clock skew before doing anything time-sensitive.",
 		func(ctx context.Context, _ struct{}) (tools.Result, error) {
 			return rpcResult(c.Call(ctx, protocol.MethodPing, nil))
 		},
 	))
 	reg.Add(tools.New[struct{}](
 		"get_status",
-		"Return ubtd's current state, active session count, and the list of registered transport drivers.",
+		"Return "+daemon+"'s current state, active session count, and the list of registered transport drivers.",
 		func(ctx context.Context, _ struct{}) (tools.Result, error) {
 			return rpcResult(c.Call(ctx, protocol.MethodStatus, nil))
 		},
 	))
 	reg.Add(tools.New[struct{}](
 		"get_capabilities",
-		"List per-transport capabilities (discover, pair, stream, max MTU) advertised by every driver currently registered with ubtd.",
+		"List per-transport capabilities (discover, pair, stream, max MTU) advertised by every driver currently registered with "+daemon+".",
 		func(ctx context.Context, _ struct{}) (tools.Result, error) {
 			return rpcResult(c.Call(ctx, protocol.MethodCapabilities, nil))
 		},

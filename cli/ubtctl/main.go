@@ -6,30 +6,27 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"strings"
 	"syscall"
+
+	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/identity"
 )
 
 // cliVersion can be overridden at link time via -ldflags "-X main.cliVersion=...".
 var cliVersion = "0.1.0-dev"
 
 func main() {
-	name := programName(os.Args[0])
-	app, err := NewApp(name, cliVersion, os.Stdin, os.Stdout, os.Stderr)
+	cfg := identity.Default()
+	id, err := identity.New(cfg)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		fmt.Fprintf(os.Stderr, "%s: %v\n", cfg.Canonical, err)
+		os.Exit(1)
+	}
+	app, err := NewApp(id, os.Args[0], cliVersion, os.Stdin, os.Stdout, os.Stderr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", id.ProgramName(os.Args[0]), err)
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	os.Exit(app.Run(ctx, os.Args[1:]))
-}
-
-func programName(argv0 string) string {
-	base := strings.TrimSuffix(strings.ToLower(filepath.Base(argv0)), ".exe")
-	if base == "ubtctl" {
-		return "ubtctl"
-	}
-	return "ubt"
 }

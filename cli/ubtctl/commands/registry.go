@@ -10,10 +10,13 @@ import (
 	"fmt"
 	"io"
 	"sort"
+
+	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/identity"
 )
 
 // Invocation contains the process-level dependencies shared by commands.
 type Invocation struct {
+	Identity    identity.Identity
 	ProgramName string
 	CLIVersion  string
 	In          io.Reader
@@ -74,16 +77,21 @@ func NewRegistry(commands ...Command) (*Registry, error) {
 
 // NewDefaultRegistry constructs the complete CLI command tree.
 func NewDefaultRegistry() (*Registry, error) {
-	planCommands, err := NewRegistry(planShowCmd{}, planRunCmd{})
+	return NewRegistryFor(identity.DefaultDaemon)
+}
+
+// NewRegistryFor uses the configured daemon name in command summaries.
+func NewRegistryFor(daemon string) (*Registry, error) {
+	planCommands, err := NewRegistry(planShowCmd{}, planRunCmd{daemon: daemon})
 	if err != nil {
 		return nil, fmt.Errorf("register plan commands: %w", err)
 	}
 	return NewRegistry(
-		askCmd{},
-		capabilitiesCmd{},
+		askCmd{daemon: daemon},
+		capabilitiesCmd{daemon: daemon},
 		discoverCmd{},
 		mcpCmd{},
-		pingCmd{},
+		pingCmd{daemon: daemon},
 		planCmd{subcommands: planCommands},
 		sendCmd{},
 		statusCmd{},
@@ -109,7 +117,7 @@ func (r *Registry) Names() []string {
 // PrintUsage writes usage for the registry at path.
 func (r *Registry) PrintUsage(w io.Writer, invocation Invocation, path []string) {
 	if len(path) == 0 {
-		fmt.Fprintf(w, "%s %s — Universal Bluetooth CLI\n\n", invocation.ProgramName, invocation.CLIVersion)
+		fmt.Fprintf(w, "%s %s — %s CLI\n\n", invocation.ProgramName, invocation.CLIVersion, invocation.Identity.Product())
 	}
 	fullPath := invocation.ProgramName
 	for _, part := range path {
@@ -124,11 +132,11 @@ func (r *Registry) PrintUsage(w io.Writer, invocation Invocation, path []string)
 	if len(path) == 0 {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Flags common to all commands:")
-		fmt.Fprintln(w, "  --socket <path>   override ubtd socket path (env UBTD_SOCKET)")
-		if invocation.ProgramName == "ubtctl" {
+		fmt.Fprintf(w, "  --socket <path>   override %s socket path (env UBTD_SOCKET)\n", invocation.Identity.Daemon())
+		if note := invocation.Identity.Compatibility(invocation.ProgramName); note != "" {
 			fmt.Fprintln(w)
 			fmt.Fprintln(w, "Compatibility:")
-			fmt.Fprintln(w, "  ubtctl is a legacy alias supported through 0.x; use ubt for new scripts.")
+			fmt.Fprintln(w, "  "+note)
 		}
 	}
 }

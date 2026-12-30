@@ -17,7 +17,7 @@ func (statusCmd) Synopsis() string { return "show daemon health and registered d
 func (statusCmd) Run(ctx context.Context, args []string, invocation Invocation) error {
 	fs := newFlagSet(invocation, "status")
 	var b baseFlags
-	bindBase(fs, &b)
+	invocation.bindBase(fs, &b)
 	if err := parseFlags(fs, args, invocation.Out); err != nil {
 		return err
 	}

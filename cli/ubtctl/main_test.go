@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/ai"
 	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/commands"
+	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/identity"
 )
 
 func TestExecutableArguments(t *testing.T) {
@@ -96,7 +99,7 @@ func TestProgramName(t *testing.T) {
 		"UBTCTL.EXE":               "ubtctl",
 	}
 	for input, want := range tests {
-		if got := programName(input); got != want {
+		if got := (identity.Identity{}).ProgramName(input); got != want {
 			t.Errorf("programName(%q) = %q; want %q", input, got, want)
 		}
 	}
@@ -105,7 +108,7 @@ func TestProgramName(t *testing.T) {
 func capture(t *testing.T, args []string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	app, err := NewApp("ubtctl", "0.1.0-test", strings.NewReader(""), &out, &errOut)
+	app, err := NewApp(identity.Identity{}, "ubtctl", "0.1.0-test", strings.NewReader(""), &out, &errOut)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +230,7 @@ func TestRun(t *testing.T) {
 
 func TestHelpForEveryCommand(t *testing.T) {
 	t.Setenv("UBTD_SOCKET", filepath.Join(t.TempDir(), "absent.sock"))
-	app, err := NewApp("ubtctl", "0.1.0-test", strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
+	app, err := NewApp(identity.Identity{}, "ubtctl", "0.1.0-test", strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,4 +313,60 @@ func TestAppForwardsCancellation(t *testing.T) {
 	if !called {
 		t.Fatal("command did not receive the cancelled context")
 	}
+}
+
+func TestCustomIdentity(t *testing.T) {
+	id, err := identity.New(identity.Config{
+		Canonical: "radio", Legacy: "oldctl", Daemon: "radiod",
+		Product: "Pocket Radio", SupportThrough: "3.x",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	t.Setenv("UBTD_SOCKET", "service.sock")
+	input := strings.NewReader("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n" +
+		"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n")
+	var out, errOut bytes.Buffer
+	app, err := NewApp(id, "bin/OLDCTL.EXE", "test", input, &out, &errOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(output string, want ...string) {
+		t.Helper()
+		for _, s := range want {
+			if !strings.Contains(output, s) {
+				t.Errorf("missing %q in %s", s, output)
+			}
+		}
+		if strings.Contains(output, "ubtd") || strings.Contains(output, "Universal Bluetooth") {
+			t.Errorf("unexpected default names in %s", output)
+		}
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		out.Reset()
+		if code := app.Run(t.Context(), args); code != 0 {
+			t.Fatalf("%v exited %d: %s", args, code, errOut.String())
+		}
+		return out.String()
+	}
+	if code := app.Run(t.Context(), []string{"unknown"}); code != 2 {
+		t.Fatalf("unknown command exited %d", code)
+	}
+	check(errOut.String(), "oldctl: unknown command")
+	check(run("help"), "oldctl test — Pocket Radio CLI", "oldctl is a legacy alias supported through 3.x; use radio", "override radiod socket")
+	check(run("help", "plan"), "against radiod")
+	check(run("help", "ping"), "radiod socket path")
+	check(run("version"), "oldctl   test", "radiod     not reachable")
+	planner := ai.RunConfig{Identity: app.invocation.Identity, ProgramName: app.invocation.ProgramName}
+	check(planner.SystemPrompt(), "planner for oldctl", "Pocket Radio control plane", "daemon called radiod")
+
+	// initialize and tools/list require a socket connection but make no RPCs.
+	listener, err := net.Listen("unix", "service.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	check(run("mcp"), `"name":"oldctl"`, "Ping to radiod", "registered with radiod")
 }

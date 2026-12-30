@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/commands"
+	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/identity"
 )
 
 // App owns the process-level CLI dependencies and command dispatch policy.
@@ -17,15 +18,16 @@ type App struct {
 	invocation commands.Invocation
 }
 
-func NewApp(programName, version string, in io.Reader, out, errOut io.Writer) (*App, error) {
-	registry, err := commands.NewDefaultRegistry()
+func NewApp(id identity.Identity, argv0, version string, in io.Reader, out, errOut io.Writer) (*App, error) {
+	registry, err := commands.NewRegistryFor(id.Daemon())
 	if err != nil {
 		return nil, fmt.Errorf("build command registry: %w", err)
 	}
 	return &App{
 		registry: registry,
 		invocation: commands.Invocation{
-			ProgramName: programName,
+			Identity:    id,
+			ProgramName: id.ProgramName(argv0),
 			CLIVersion:  version,
 			In:          in,
 			Out:         out,

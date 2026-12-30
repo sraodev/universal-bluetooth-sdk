@@ -71,13 +71,15 @@ func planShow(path string, invocation Invocation) error {
 	return nil
 }
 
-type planRunCmd struct{}
+type planRunCmd struct{ daemon string }
 
-func (planRunCmd) Name() string     { return "run" }
-func (planRunCmd) Synopsis() string { return "re-execute a saved plan against ubtd (no LLM)" }
+func (planRunCmd) Name() string { return "run" }
+func (c planRunCmd) Synopsis() string {
+	return "re-execute a saved plan against " + c.daemon + " (no LLM)"
+}
 func (planRunCmd) Run(ctx context.Context, args []string, invocation Invocation) error {
 	fs := newFlagSet(invocation, "plan run")
-	socket := fs.String("socket", defaultSocket(), "ubtd socket path")
+	socket := invocation.socketFlag(fs)
 	dryRun := fs.Bool("dry-run", false, "print what would run; do not contact the daemon")
 	yes := fs.Bool("yes", false, "allow mutating tools")
 	fs.Usage = func() {
@@ -105,7 +107,7 @@ func (planRunCmd) Run(ctx context.Context, args []string, invocation Invocation)
 		defer daemon.Close()
 	}
 
-	registry := ai.BuildSpecs(daemon, false)
+	registry := ai.BuildSpecsFor(invocation.Identity.Daemon(), daemon, false)
 	return ai.Replay(ctx, p, registry, ai.ReplayOptions{
 		AllowMutating: *yes,
 		DryRun:        *dryRun,

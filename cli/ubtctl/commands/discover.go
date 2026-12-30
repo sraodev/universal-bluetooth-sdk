@@ -16,7 +16,7 @@ func (discoverCmd) Synopsis() string { return "scan for nearby devices and strea
 func (discoverCmd) Run(ctx context.Context, args []string, invocation Invocation) error {
 	fs := newFlagSet(invocation, "discover")
 	var b baseFlags
-	bindBase(fs, &b)
+	invocation.bindBase(fs, &b)
 	transport := fs.String("transport", "", "limit scan to one transport (e.g., rfcomm, ble)")
 	timeout := fs.Int("scan-timeout", 8, "scan duration, seconds")
 	if err := parseFlags(fs, args, invocation.Out); err != nil {
