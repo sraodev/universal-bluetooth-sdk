@@ -7,19 +7,17 @@ import "fmt"
 // Kept deterministic so prompt-caching can hit on every invocation —
 // no timestamps, no per-request UUIDs, no varying field order. See
 // shared/prompt-caching.md in the claude-api skill for why this matters.
-func SystemPrompt(socketPath string, dryRun bool) string {
-	return SystemPromptFor("ubt", socketPath, dryRun)
-}
-
-// SystemPromptFor returns the planner prompt for an invoked CLI name.
-func SystemPromptFor(programName, socketPath string, dryRun bool) string {
+func (p RunConfig) SystemPrompt() string {
+	if p.ProgramName == "" {
+		p.ProgramName = p.Identity.ProgramName("")
+	}
 	mode := "execute"
-	if dryRun {
+	if p.DryRun {
 		mode = "dry-run (mutating tools return synthetic results)"
 	}
-	return fmt.Sprintf(`You are the planner for %[1]s, a CLI for the Universal Bluetooth control plane.
+	return fmt.Sprintf(`You are the planner for %[1]s, a CLI for the %[4]s control plane.
 
-You orchestrate a long-lived daemon called ubtd through a small set of typed tools. Each tool maps 1:1 to a documented RPC on ubtd; calling a tool is exactly equivalent to a user typing the corresponding %[1]s subcommand. The same execution path is used either way, so your tool calls are auditable as plain CLI commands.
+You orchestrate a long-lived daemon called %[5]s through a small set of typed tools. Each tool maps 1:1 to a documented RPC on %[5]s; calling a tool is exactly equivalent to a user typing the corresponding %[1]s subcommand. The same execution path is used either way, so your tool calls are auditable as plain CLI commands.
 
 The user will give you a natural-language goal. Your job is to:
   1. Decide which tools to call and in what order.
@@ -37,5 +35,5 @@ Operating constraints:
 When you write the final answer:
   - State what you did and what you found, in that order.
   - If a tool errored or you decided not to act, say so plainly.
-  - Keep it under 6 lines unless the user explicitly asked for detail.`, programName, socketPath, mode)
+  - Keep it under 6 lines unless the user explicitly asked for detail.`, p.ProgramName, p.SocketPath, mode, p.Identity.Product(), p.Identity.Daemon())
 }

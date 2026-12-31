@@ -9,15 +9,17 @@ import (
 	"github.com/sraodev/bluetooth-service-rfcomm-python/sdk/go/pkg/protocol"
 )
 
-type pingCmd struct{}
+type pingCmd struct{ daemon string }
 
-func (pingCmd) Name() string     { return "ping" }
-func (pingCmd) Synopsis() string { return "round-trip a Ping request to ubtd (clock skew + liveness)" }
+func (pingCmd) Name() string { return "ping" }
+func (c pingCmd) Synopsis() string {
+	return "round-trip a Ping request to " + c.daemon + " (clock skew + liveness)"
+}
 
 func (pingCmd) Run(ctx context.Context, args []string, invocation Invocation) error {
 	fs := newFlagSet(invocation, "ping")
 	var b baseFlags
-	bindBase(fs, &b)
+	invocation.bindBase(fs, &b)
 	if err := parseFlags(fs, args, invocation.Out); err != nil {
 		return err
 	}

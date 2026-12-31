@@ -8,15 +8,17 @@ import (
 	"github.com/sraodev/bluetooth-service-rfcomm-python/sdk/go/pkg/protocol"
 )
 
-type capabilitiesCmd struct{}
+type capabilitiesCmd struct{ daemon string }
 
-func (capabilitiesCmd) Name() string     { return "capabilities" }
-func (capabilitiesCmd) Synopsis() string { return "list per-transport capabilities advertised by ubtd" }
+func (capabilitiesCmd) Name() string { return "capabilities" }
+func (c capabilitiesCmd) Synopsis() string {
+	return "list per-transport capabilities advertised by " + c.daemon
+}
 
 func (capabilitiesCmd) Run(ctx context.Context, args []string, invocation Invocation) error {
 	fs := newFlagSet(invocation, "capabilities")
 	var b baseFlags
-	bindBase(fs, &b)
+	invocation.bindBase(fs, &b)
 	if err := parseFlags(fs, args, invocation.Out); err != nil {
 		return err
 	}

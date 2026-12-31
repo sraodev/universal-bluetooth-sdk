@@ -18,7 +18,7 @@ func (mcpCmd) Synopsis() string {
 
 func (mcpCmd) Run(ctx context.Context, args []string, invocation Invocation) error {
 	fs := newFlagSet(invocation, "mcp")
-	socket := fs.String("socket", defaultSocket(), "ubtd socket path")
+	socket := invocation.socketFlag(fs)
 	if err := parseFlags(fs, args, invocation.Out); err != nil {
 		return err
 	}
@@ -32,7 +32,7 @@ func (mcpCmd) Run(ctx context.Context, args []string, invocation Invocation) err
 	}
 	defer c.Close()
 
-	registry := ai.BuildSpecs(c, false)
+	registry := ai.BuildSpecs(invocation.Identity, c, false)
 
 	srv := mcp.New(registry, invocation.ProgramName, invocation.CLIVersion, log)
 	log.Info(invocation.ProgramName+" mcp serving on stdio",

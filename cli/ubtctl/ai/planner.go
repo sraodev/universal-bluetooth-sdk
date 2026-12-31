@@ -13,6 +13,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 
 	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/client"
+	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/identity"
 )
 
 // DefaultModel is Claude Opus 4.7. SDK predates the constant for 4.7
@@ -21,6 +22,7 @@ const DefaultModel = "claude-opus-4-7"
 
 // RunConfig configures one planner run.
 type RunConfig struct {
+	Identity    identity.Identity
 	ProgramName string
 	Goal        string
 	Model       string // empty → DefaultModel
@@ -45,9 +47,6 @@ func Run(ctx context.Context, p RunConfig) error {
 	if p.Out == nil {
 		p.Out = os.Stdout
 	}
-	if p.ProgramName == "" {
-		p.ProgramName = "ubt"
-	}
 	if p.Model == "" {
 		p.Model = DefaultModel
 	}
@@ -62,7 +61,7 @@ func Run(ctx context.Context, p RunConfig) error {
 	}
 	llm := anthropic.NewClient(option.WithAPIKey(apiKey))
 
-	specs := BuildSpecs(p.Daemon, p.DryRun)
+	specs := BuildSpecs(p.Identity, p.Daemon, p.DryRun)
 	var rec *recorder
 	if p.SavePath != "" {
 		rec = &recorder{}
@@ -74,7 +73,7 @@ func Run(ctx context.Context, p RunConfig) error {
 	}
 
 	system := []anthropic.BetaTextBlockParam{{
-		Text: SystemPromptFor(p.ProgramName, p.SocketPath, p.DryRun),
+		Text: p.SystemPrompt(),
 		// Cache the system prompt + tool list — both are stable per
 		// binary, so subsequent invocations read the prefix instead
 		// of paying for it. See shared/prompt-caching.md.

@@ -16,7 +16,7 @@ func (versionCmd) Synopsis() string { return "print CLI + daemon + protocol vers
 func (versionCmd) Run(ctx context.Context, args []string, invocation Invocation) error {
 	fs := newFlagSet(invocation, "version")
 	var b baseFlags
-	bindBase(fs, &b)
+	invocation.bindBase(fs, &b)
 	clientOnly := fs.Bool("client-only", false, "skip the daemon round-trip")
 	if err := parseFlags(fs, args, invocation.Out); err != nil {
 		return err
@@ -30,7 +30,7 @@ func (versionCmd) Run(ctx context.Context, args []string, invocation Invocation)
 
 	c, ctx, cancel, err := dial(ctx, b)
 	if err != nil {
-		fmt.Fprintf(invocation.Out, "ubtd     not reachable: %v\n", err)
+		fmt.Fprintf(invocation.Out, "%-8s not reachable: %v\n", invocation.Identity.Daemon(), err)
 		return nil
 	}
 	defer cancel()
@@ -44,6 +44,6 @@ func (versionCmd) Run(ctx context.Context, args []string, invocation Invocation)
 	if err := client.Decode(res, &v); err != nil {
 		return err
 	}
-	fmt.Fprintf(invocation.Out, "ubtd     %s (protocol %s)\n", v.DaemonVersion, v.ProtocolVersion)
+	fmt.Fprintf(invocation.Out, "%-8s %s (protocol %s)\n", invocation.Identity.Daemon(), v.DaemonVersion, v.ProtocolVersion)
 	return nil
 }

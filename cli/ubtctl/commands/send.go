@@ -20,7 +20,7 @@ func (sendCmd) Synopsis() string { return "send a payload to a peer (file, stdin
 func (sendCmd) Run(ctx context.Context, args []string, invocation Invocation) error {
 	fs := newFlagSet(invocation, "send")
 	var b baseFlags
-	bindBase(fs, &b)
+	invocation.bindBase(fs, &b)
 	address := fs.String("address", "", "peer address (required)")
 	transport := fs.String("transport", "rfcomm", "transport name")
 	port := fs.Int("port", 0, "RFCOMM channel / GATT handle (0 = driver default)")
