@@ -107,7 +107,7 @@ func (planRunCmd) Run(ctx context.Context, args []string, invocation Invocation)
 		defer daemon.Close()
 	}
 
-	registry := ai.BuildSpecsFor(invocation.Identity.Daemon(), daemon, false)
+	registry := ai.BuildSpecs(invocation.Identity, daemon, false)
 	return ai.Replay(ctx, p, registry, ai.ReplayOptions{
 		AllowMutating: *yes,
 		DryRun:        *dryRun,

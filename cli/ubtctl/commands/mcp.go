@@ -32,7 +32,7 @@ func (mcpCmd) Run(ctx context.Context, args []string, invocation Invocation) err
 	}
 	defer c.Close()
 
-	registry := ai.BuildSpecsFor(invocation.Identity.Daemon(), c, false)
+	registry := ai.BuildSpecs(invocation.Identity, c, false)
 
 	srv := mcp.New(registry, invocation.ProgramName, invocation.CLIVersion, log)
 	log.Info(invocation.ProgramName+" mcp serving on stdio",

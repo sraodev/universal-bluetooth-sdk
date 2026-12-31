@@ -1,26 +1,12 @@
 package ai
 
-import (
-	"fmt"
-
-	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/identity"
-)
+import "fmt"
 
 // SystemPrompt returns the Claude system prompt for the planner.
 //
 // Kept deterministic so prompt-caching can hit on every invocation —
 // no timestamps, no per-request UUIDs, no varying field order. See
 // shared/prompt-caching.md in the claude-api skill for why this matters.
-func SystemPrompt(socketPath string, dryRun bool) string {
-	return SystemPromptFor(identity.DefaultCanonical, socketPath, dryRun)
-}
-
-// SystemPromptFor returns the planner prompt for an invoked CLI name.
-func SystemPromptFor(programName, socketPath string, dryRun bool) string {
-	return RunConfig{ProgramName: programName, SocketPath: socketPath, DryRun: dryRun}.SystemPrompt()
-}
-
-// SystemPrompt uses the same presentation names as CLI help and MCP.
 func (p RunConfig) SystemPrompt() string {
 	if p.ProgramName == "" {
 		p.ProgramName = p.Identity.ProgramName("")

@@ -61,7 +61,7 @@ func Run(ctx context.Context, p RunConfig) error {
 	}
 	llm := anthropic.NewClient(option.WithAPIKey(apiKey))
 
-	specs := BuildSpecsFor(p.Identity.Daemon(), p.Daemon, p.DryRun)
+	specs := BuildSpecs(p.Identity, p.Daemon, p.DryRun)
 	var rec *recorder
 	if p.SavePath != "" {
 		rec = &recorder{}

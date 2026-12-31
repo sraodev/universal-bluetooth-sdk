@@ -76,12 +76,8 @@ func NewRegistry(commands ...Command) (*Registry, error) {
 }
 
 // NewDefaultRegistry constructs the complete CLI command tree.
-func NewDefaultRegistry() (*Registry, error) {
-	return NewRegistryFor(identity.DefaultDaemon)
-}
-
-// NewRegistryFor uses the configured daemon name in command summaries.
-func NewRegistryFor(daemon string) (*Registry, error) {
+func NewDefaultRegistry(id identity.Identity) (*Registry, error) {
+	daemon := id.Daemon()
 	planCommands, err := NewRegistry(planShowCmd{}, planRunCmd{daemon: daemon})
 	if err != nil {
 		return nil, fmt.Errorf("register plan commands: %w", err)

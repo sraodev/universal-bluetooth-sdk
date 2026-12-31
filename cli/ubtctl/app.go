@@ -19,7 +19,7 @@ type App struct {
 }
 
 func NewApp(id identity.Identity, argv0, version string, in io.Reader, out, errOut io.Writer) (*App, error) {
-	registry, err := commands.NewRegistryFor(id.Daemon())
+	registry, err := commands.NewDefaultRegistry(id)
 	if err != nil {
 		return nil, fmt.Errorf("build command registry: %w", err)
 	}

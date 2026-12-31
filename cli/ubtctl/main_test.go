@@ -4,16 +4,22 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/ai"
 	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/commands"
 	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/identity"
+	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtd/server"
+	"github.com/sraodev/bluetooth-service-rfcomm-python/sdk/go/pkg/transport"
 )
 
 func TestExecutableArguments(t *testing.T) {
@@ -315,58 +321,136 @@ func TestAppForwardsCancellation(t *testing.T) {
 	}
 }
 
-func TestCustomIdentity(t *testing.T) {
-	id, err := identity.New(identity.Config{
+// Expected names are typed out so that changing a default fails here.
+func TestIdentityReachesEveryOutput(t *testing.T) {
+	custom := identity.Config{
 		Canonical: "radio", Legacy: "oldctl", Daemon: "radiod",
 		Product: "Pocket Radio", SupportThrough: "3.x",
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
-	t.Chdir(t.TempDir())
-	t.Setenv("UBTD_SOCKET", "service.sock")
-	input := strings.NewReader("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n" +
-		"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n")
-	var out, errOut bytes.Buffer
-	app, err := NewApp(id, "bin/OLDCTL.EXE", "test", input, &out, &errOut)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check := func(output string, want ...string) {
-		t.Helper()
-		for _, s := range want {
-			if !strings.Contains(output, s) {
-				t.Errorf("missing %q in %s", s, output)
+	for _, tc := range []struct {
+		argv0                    string
+		config                   identity.Config
+		program, daemon, product string
+		legacyNote               string
+	}{
+		{"ubt", identity.Default(), "ubt", "ubtd", "Universal Bluetooth", ""},
+		{"ubtctl", identity.Default(), "ubtctl", "ubtd", "Universal Bluetooth",
+			"ubtctl is a legacy alias supported through 0.x; use ubt for new scripts."},
+		{"renamed-binary", custom, "radio", "radiod", "Pocket Radio", ""},
+		{"bin/OLDCTL.EXE", custom, "oldctl", "radiod", "Pocket Radio",
+			"oldctl is a legacy alias supported through 3.x; use radio for new scripts."},
+	} {
+		t.Run(tc.argv0, func(t *testing.T) {
+			id, err := identity.New(tc.config)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		if strings.Contains(output, "ubtd") || strings.Contains(output, "Universal Bluetooth") {
-			t.Errorf("unexpected default names in %s", output)
-		}
-	}
-	run := func(args ...string) string {
-		t.Helper()
-		out.Reset()
-		if code := app.Run(t.Context(), args); code != 0 {
-			t.Fatalf("%v exited %d: %s", args, code, errOut.String())
-		}
-		return out.String()
-	}
-	if code := app.Run(t.Context(), []string{"unknown"}); code != 2 {
-		t.Fatalf("unknown command exited %d", code)
-	}
-	check(errOut.String(), "oldctl: unknown command")
-	check(run("help"), "oldctl test — Pocket Radio CLI", "oldctl is a legacy alias supported through 3.x; use radio", "override radiod socket")
-	check(run("help", "plan"), "against radiod")
-	check(run("help", "ping"), "radiod socket path")
-	check(run("version"), "oldctl   test", "radiod     not reachable")
-	planner := ai.RunConfig{Identity: app.invocation.Identity, ProgramName: app.invocation.ProgramName}
-	check(planner.SystemPrompt(), "planner for oldctl", "Pocket Radio control plane", "daemon called radiod")
+			t.Chdir(t.TempDir()) // a relative path stays under macOS's socket path limit
+			t.Setenv("UBTD_SOCKET", "service.sock")
+			input := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n" +
+				`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n")
+			var out, errOut bytes.Buffer
+			app, err := NewApp(id, tc.argv0, "test", input, &out, &errOut)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := func(wantCode int, args ...string) string {
+				t.Helper()
+				out.Reset()
+				errOut.Reset()
+				if code := app.Run(t.Context(), args); code != wantCode {
+					t.Fatalf("%v exited %d; want %d: %s", args, code, wantCode, errOut.String())
+				}
+				return out.String() + errOut.String()
+			}
+			check := func(output string, want ...string) {
+				t.Helper()
+				for _, s := range want {
+					if !strings.Contains(output, s) {
+						t.Errorf("missing %q in:\n%s", s, output)
+					}
+				}
+				if tc.config != custom {
+					return
+				}
+				// The socket variable and the Go package path in schema IDs keep their names.
+				rest := strings.NewReplacer("UBTD_SOCKET", "", "/cli/ubtctl/", "").Replace(output)
+				for _, name := range []string{"ubt", "universal bluetooth"} {
+					if strings.Contains(strings.ToLower(rest), name) {
+						t.Errorf("default name %q leaked into:\n%s", name, output)
+					}
+				}
+			}
 
-	// initialize and tools/list require a socket connection but make no RPCs.
-	listener, err := net.Listen("unix", "service.sock")
+			check(run(2, "unknown"), tc.program+": unknown command")
+			help := run(0, "help")
+			check(help,
+				tc.program+" test — "+tc.product+" CLI",
+				"tool calls against "+tc.daemon+"\n",
+				"advertised by "+tc.daemon+"\n",
+				"Ping request to "+tc.daemon+" (",
+				"override "+tc.daemon+" socket path",
+				tc.legacyNote)
+			if tc.legacyNote == "" && strings.Contains(help, "legacy alias") {
+				t.Errorf("unexpected legacy note in:\n%s", help)
+			}
+			check(run(0, "help", "plan"), "saved plan against "+tc.daemon+" (no LLM)")
+			for _, path := range [][]string{{"ask"}, {"mcp"}, {"ping"}, {"plan", "run"}} {
+				check(run(0, append([]string{"help"}, path...)...), tc.daemon+" socket path")
+			}
+			check(run(0, "version"), tc.program+"   test", fmt.Sprintf("%-8s not reachable", tc.daemon))
+
+			startDaemon(t, "service.sock")
+			check(run(0, "version"), fmt.Sprintf("%-8s 9.9.9 (protocol", tc.daemon))
+			toolNames := []string{"Ping to " + tc.daemon, "Return " + tc.daemon, "registered with " + tc.daemon}
+			check(run(0, "mcp"), append(toolNames, `"name":"`+tc.program+`"`, tc.program+" mcp serving")...)
+
+			requests := captureClaudeRequests(t)
+			run(1, "ask", "is it healthy?")
+			select {
+			case body := <-requests:
+				check(body, append(toolNames,
+					"planner for "+tc.program+", a CLI for the "+tc.product+" control plane",
+					"daemon called "+tc.daemon)...)
+			default:
+				t.Fatalf("ask sent no request: %s", errOut.String())
+			}
+		})
+	}
+}
+
+func startDaemon(t *testing.T, socket string) {
+	t.Helper()
+	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
-	check(run("mcp"), `"name":"oldctl"`, "Ping to radiod", "registered with radiod")
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { done <- server.New(log, transport.NewRegistry(), "9.9.9").Serve(ctx, listener) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("daemon: %v", err)
+		}
+	})
+}
+
+// captureClaudeRequests points ask at a local server that records each request and rejects it.
+func captureClaudeRequests(t *testing.T) <-chan string {
+	t.Helper()
+	requests := make(chan string, 1)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request: %v", err)
+		}
+		requests <- string(body)
+		http.Error(w, `{"type":"error","error":{"type":"invalid_request_error","message":"stop here"}}`, http.StatusBadRequest)
+	}))
+	t.Cleanup(api.Close)
+	t.Setenv("ANTHROPIC_BASE_URL", api.URL)
+	t.Setenv("ANTHROPIC_API_KEY", "test")
+	return requests
 }

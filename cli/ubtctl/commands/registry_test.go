@@ -4,6 +4,8 @@ import (
 	"context"
 	"reflect"
 	"testing"
+
+	"github.com/sraodev/bluetooth-service-rfcomm-python/cli/ubtctl/identity"
 )
 
 type stubCommand string
@@ -41,7 +43,7 @@ func TestNewRegistry(t *testing.T) {
 }
 
 func TestDefaultRegistryContainsPlanCommands(t *testing.T) {
-	registry, err := NewDefaultRegistry()
+	registry, err := NewDefaultRegistry(identity.Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}

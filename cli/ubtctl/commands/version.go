@@ -30,7 +30,7 @@ func (versionCmd) Run(ctx context.Context, args []string, invocation Invocation)
 
 	c, ctx, cancel, err := dial(ctx, b)
 	if err != nil {
-		fmt.Fprintf(invocation.Out, "%s     not reachable: %v\n", invocation.Identity.Daemon(), err)
+		fmt.Fprintf(invocation.Out, "%-8s not reachable: %v\n", invocation.Identity.Daemon(), err)
 		return nil
 	}
 	defer cancel()
@@ -44,6 +44,6 @@ func (versionCmd) Run(ctx context.Context, args []string, invocation Invocation)
 	if err := client.Decode(res, &v); err != nil {
 		return err
 	}
-	fmt.Fprintf(invocation.Out, "%s     %s (protocol %s)\n", invocation.Identity.Daemon(), v.DaemonVersion, v.ProtocolVersion)
+	fmt.Fprintf(invocation.Out, "%-8s %s (protocol %s)\n", invocation.Identity.Daemon(), v.DaemonVersion, v.ProtocolVersion)
 	return nil
 }

@@ -20,12 +20,8 @@ import (
 // Every spec funnels through `c` — the same daemon client a typed CLI
 // command would use. dryRun=true stubs the only mutating tool
 // (send_payload) so the model can finish planning without side effects.
-func BuildSpecs(c *client.Client, dryRun bool) *tools.Registry {
-	return BuildSpecsFor(identity.DefaultDaemon, c, dryRun)
-}
-
-// BuildSpecsFor names the configured daemon in the shared tool descriptions.
-func BuildSpecsFor(daemon string, c *client.Client, dryRun bool) *tools.Registry {
+func BuildSpecs(id identity.Identity, c *client.Client, dryRun bool) *tools.Registry {
+	daemon := id.Daemon()
 	send := tools.New[SendInput](
 		"send_payload",
 		"MUTATING: deliver a UTF-8 payload to a peer. In dry-run mode this does not contact the daemon and returns a synthetic result instead.",
