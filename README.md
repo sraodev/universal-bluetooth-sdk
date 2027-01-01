@@ -97,6 +97,17 @@ processed the message. Do not assume raw Go payloads speak the legacy Python
 SDK's length/acknowledgement/pickle protocol. Do not run the daemon as root by
 default. See [hardware validation](docs/HARDWARE_TESTING.md) and [security](SECURITY.md).
 
+### What happens when you discover and send
+
+1. `ubt` sends one request to `ubtd` over the local socket.
+2. `ubtd` passes it to the loaded driver.
+3. For `discover`, the driver lists devices BlueZ already knows, and each one comes
+   back as an `event`. An empty `response` marks the end.
+4. For `send`, the driver checks the address and channel, connects, and writes the
+   bytes. `ubt` then prints the byte count and the time taken.
+
+<img alt="Sequence diagram: ubt discover and ubt send pass from the CLI to ubtd, the linuxrfcomm driver and Bluetooth, and the results come back" src="docs/diagrams/3-sequence-discover-send.png" width="900">
+
 ## AI, MCP, and replay
 
 - **Local AI:** [draft a short message with Ollama](examples/chat/README.md), review
@@ -114,20 +125,33 @@ The cloud planner's `ask` command currently has **no `--yes` confirmation flag**
 without `--dry-run`, its tool calls can send. Do not confuse that with replay's
 `--yes` gate. [CLI details and configuration](cli/ubtctl/README.md).
 
+### How `ubt ask` works
+
+The planner sends your goal and the tool list to Claude. Claude picks a tool, `ubt`
+runs it on your machine through `ubtd`, and the result goes back to Claude. This
+repeats for up to 8 rounds, then `ubt` prints the answer. `--save` records the tool calls.
+
+<img alt="Sequence diagram: ubt ask sends the goal to the Claude API, runs the chosen tools through ubtd, and returns the answer" src="docs/diagrams/4-sequence-ask.png" width="900">
+
+### What stops an unwanted send
+
+| Way in | Who decides | What stops a send |
+|---|---|---|
+| `ubt send` | You | Nothing more; typing the command is the decision |
+| `ubt plan run` | You, replaying a file | Stops unless you add `--yes` |
+| `ubt ask` | Claude | Nothing, unless you add `--dry-run` |
+| `ubt mcp` | The MCP client | Nothing here; relies on the client's own approval |
+
+<img alt="The four ways to send a payload, who decides in each case, and what stops the send before it reaches ubtd" src="docs/diagrams/5-send-safety.png" width="900">
+
 ## Architecture and current scope
 
-```text
-CLI / Claude planner / MCP / saved plans
-                  |
-       length-prefixed JSON over local Unix socket
-                  |
-                 ubtd
-                  |
-           transport.Driver
-             /         \
-          stub       Linux RFCOMM
-        simulated    one-shot send
-```
+Every way in goes through one local daemon, and only the daemon talks to Bluetooth.
+The CLI, the Claude planner, the MCP server and saved plans all send length-prefixed
+JSON over a local Unix socket to `ubtd`. It loads one `transport.Driver` per run:
+`stub` (simulated) or `linuxrfcomm` (one-shot send on Linux).
+
+<img alt="Architecture diagram: you, an MCP client or a goal start the ubt process, which talks over a Unix socket to the ubtd daemon, its driver, and Linux Bluetooth" src="docs/diagrams/1-architecture.png" width="900">
 
 | Component | Status |
 |---|---|
@@ -142,6 +166,25 @@ The Go module still uses the historical import path
 URL above; module migration is tracked separately to avoid breaking consumers.
 The JSON Go types are implemented in [`sdk/go/pkg/protocol`](sdk/go/pkg/protocol);
 [`v1.proto`](common/protocol/v1.proto) is a design counterpart, not generated bindings.
+
+### Go packages
+
+`cli/ubtctl` builds `ubt` and `cli/ubtd` builds the daemon. Both share `sdk/go/pkg`.
+A new radio backend implements the `Driver` interface in `transport`. The legacy
+Python SDK is separate and does not connect to `ubtd`.
+
+<img alt="Component diagram: the packages in cli/ubtctl, cli/ubtd and sdk/go/pkg and how they depend on each other" src="docs/diagrams/2-components.png" width="900">
+
+### Messages between `ubt` and `ubtd`
+
+Each message is a 4-byte length followed by a JSON body of up to 16 MiB. A request
+gets one `response` with the same `id`; `Discover` sends `event` messages first.
+If a frame is broken, `ubtd` closes the connection. [Full wire format](common/protocol/framing.md).
+
+<img alt="Wire protocol diagram: the frame layout, a request with one response, and Discover with several events before its response" src="docs/diagrams/6-wire-protocol.png" width="900">
+
+The diagram source is in [`docs/diagrams`](docs/diagrams); run `docs/diagrams/render.sh`
+after editing `generate.py`.
 
 ## Help build the next milestone
 
