@@ -62,7 +62,6 @@ class BluetoothClient:
             if response.decode("utf-8") in {
                 self.settings.resend_empty_message,
                 self.settings.resend_corrupt_message,
-                self.settings.resend_incomplete_message,
                 self.settings.delimiter_missing_message,
             }:
                 if resend_attempts >= self.settings.max_resend_attempts:

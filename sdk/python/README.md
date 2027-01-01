@@ -54,6 +54,11 @@ pytest tests/
 - Update `bluetooth_service/config.py` (`ServerSettings`) for server behavior.
 - Update `bluetooth_service/client_config.py` (`ClientSettings`) for discovery,
   retries (both `discovery_retries` and `connect_retries`), and payload source.
+- On both sides, `max_resend_attempts` counts resends after the initial send
+  (default 3). Set it to 0 to disable retries.
+- `ServerSettings.max_payload_size` limits the declared payload in bytes
+  (default 16 MiB). An oversized frame, a read error or a disconnect mid-frame
+  closes the connection without an acknowledgement. Reconnect before retrying.
 - Swap serializers/sinks/sources by injecting your own implementations when
   constructing `BluetoothServer` / `BluetoothClient`.
 

@@ -115,26 +115,29 @@ class BluetoothServer:
                 continue
             data_size = int(data_size_str)
 
-            payload = self._read_remaining(remainder, data_size)
-            if len(payload) < data_size:
-                request_resend(
-                    self.settings.resend_incomplete_message,
-                    f"Incomplete buffer: got {len(payload)} of {data_size} bytes",
+            if data_size > self.settings.max_payload_size:
+                self.stop()
+                raise BluetoothServerError(
+                    f"Payload size {data_size} exceeds maximum of "
+                    f"{self.settings.max_payload_size} bytes"
                 )
-                continue
+
+            try:
+                payload = self._read_remaining(remainder, data_size)
+            except BluetoothServerError:
+                # Late bytes could otherwise be mistaken for a new frame.
+                self.stop()
+                raise
 
             self._socket_manager.send(self.settings.acknowledge_message)
             logger.debug("Payload of %s bytes acknowledged", data_size)
             return payload[:data_size]
 
     def _read_remaining(self, received: bytes, data_size: int) -> bytes:
-        """Keep reading until ``data_size`` payload bytes arrived or the peer stops.
-
-        A frame larger than one ``recv`` arrives in several chunks, so the first
-        short read is not an error. Never asks for more than the bytes still
-        missing, so bytes after the frame stay unread on the socket.
-        """
-        buffer = received
+        """Limit each follow-up read to the bytes missing from this frame."""
+        if len(received) >= data_size:
+            return received
+        buffer = bytearray(received)
         while len(buffer) < data_size:
             try:
                 chunk = self._socket_manager.receive(
@@ -142,9 +145,14 @@ class BluetoothServer:
                     timeout=self.settings.receive_timeout,
                 )
             except BluetoothServerError as exc:
-                logger.warning("Stopped reading mid-frame: %s", exc)
-                break
+                raise BluetoothServerError(
+                    f"Incomplete buffer: got {len(buffer)} of {data_size} bytes; receive failed",
+                    cause=exc,
+                )
             if not chunk:
-                break
-            buffer += chunk
-        return buffer
+                raise BluetoothServerError(
+                    f"Incomplete buffer: got {len(buffer)} of {data_size} bytes; "
+                    "peer closed the connection"
+                )
+            buffer.extend(chunk)
+        return bytes(buffer)
