@@ -115,13 +115,44 @@ class BluetoothServer:
                 continue
             data_size = int(data_size_str)
 
-            if len(remainder) < data_size:
-                request_resend(
-                    self.settings.resend_corrupt_message,
-                    "Corrupted buffer detected",
+            if data_size > self.settings.max_payload_size:
+                self.stop()
+                raise BluetoothServerError(
+                    f"Payload size {data_size} exceeds maximum of "
+                    f"{self.settings.max_payload_size} bytes"
                 )
-                continue
+
+            try:
+                payload = self._read_remaining(remainder, data_size)
+            except BluetoothServerError:
+                # Late bytes could otherwise be mistaken for a new frame.
+                self.stop()
+                raise
 
             self._socket_manager.send(self.settings.acknowledge_message)
             logger.debug("Payload of %s bytes acknowledged", data_size)
-            return remainder[:data_size]
+            return payload[:data_size]
+
+    def _read_remaining(self, received: bytes, data_size: int) -> bytes:
+        """Limit each follow-up read to the bytes missing from this frame."""
+        if len(received) >= data_size:
+            return received
+        buffer = bytearray(received)
+        while len(buffer) < data_size:
+            try:
+                chunk = self._socket_manager.receive(
+                    min(self.settings.buffer_size, data_size - len(buffer)),
+                    timeout=self.settings.receive_timeout,
+                )
+            except BluetoothServerError as exc:
+                raise BluetoothServerError(
+                    f"Incomplete buffer: got {len(buffer)} of {data_size} bytes; receive failed",
+                    cause=exc,
+                )
+            if not chunk:
+                raise BluetoothServerError(
+                    f"Incomplete buffer: got {len(buffer)} of {data_size} bytes; "
+                    "peer closed the connection"
+                )
+            buffer.extend(chunk)
+        return bytes(buffer)

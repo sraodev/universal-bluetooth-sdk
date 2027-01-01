@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from typing import Any, List, Optional
 
+import pytest
+
 from bluetooth_service.client import BluetoothClient
 from bluetooth_service.client_config import ClientSettings
+from bluetooth_service.exceptions import BluetoothServerError
 
 
 class StubSerializer:
@@ -121,3 +124,25 @@ def test_client_retries_when_server_reports_missing_delimiter() -> None:
     client.stop()
 
     assert socket_manager.sent_payloads == [b"3:abc", b"3:abc"]
+
+
+@pytest.mark.parametrize("limit", [0, 1, 3])
+@pytest.mark.parametrize("acknowledged", [False, True])
+def test_client_resend_limit(limit: int, acknowledged: bool) -> None:
+    retries = [b"DelimiterMissingBufferResend", b"EmptyBufferResend", b"CorruptedBufferResend"]
+    final = b"DataReceived" if acknowledged else b"DelimiterMissingBufferResend"
+    socket_manager = StubClientSocketManager(responses=retries[:limit] + [final])
+    client = BluetoothClient(
+        ClientSettings(max_resend_attempts=limit),
+        serializer=StubSerializer(payload=b"abc"),
+        source=StubDataSource({"message": "retry"}),
+        socket_manager=socket_manager,
+    )
+    client.start()
+    if acknowledged:
+        client.send_once()
+    else:
+        with pytest.raises(BluetoothServerError, match=f"after {limit} attempts"):
+            client.send_once()
+    client.stop()
+    assert socket_manager.sent_payloads == [b"3:abc"] * (limit + 1)

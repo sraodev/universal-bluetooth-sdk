@@ -24,6 +24,7 @@ class ClientSettings:
     resend_corrupt_message: str = "CorruptedBufferResend"
     delimiter_missing_message: str = "DelimiterMissingBufferResend"
     acknowledge_message: str = "DataReceived"
+    max_resend_attempts: int = 3  # Resends after the initial send.
     connect_timeout: Optional[float] = None
     receive_timeout: Optional[float] = None
     logging_config_path: str = "configLogger.json"

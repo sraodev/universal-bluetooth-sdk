@@ -18,6 +18,7 @@ class StubSocketManager:
     def __init__(self, payloads: List[bytes]):
         self.payloads = payloads
         self.sent_messages: List[bytes] = []
+        self.receive_sizes: List[int] = []
         self.opened = False
         self.bound: Optional[Tuple[str, int, Optional[int]]] = None
         self.advertised: Optional[Tuple[str, str, bool]] = None
@@ -40,7 +41,11 @@ class StubSocketManager:
     def receive(self, buffer_size: int, timeout: Optional[float] = None) -> bytes:
         if not self.payloads:
             raise AssertionError("No payloads left to return")
-        return self.payloads.pop(0)
+        self.receive_sizes.append(buffer_size)
+        payload = self.payloads.pop(0)
+        if isinstance(payload, Exception):
+            raise payload
+        return payload
 
     def send(self, payload: bytes) -> None:
         self.sent_messages.append(payload if isinstance(payload, bytes) else payload.encode("utf-8"))
@@ -90,30 +95,44 @@ def test_server_receives_and_persists_payload() -> None:
     assert socket_manager.closed
 
 
-def test_server_requests_retry_on_corrupt_payload() -> None:
-    # First payload smaller than declared size -> should trigger resend request.
-    socket_manager = StubSocketManager(
-        payloads=[
-            b"10:short",
-            b"4:data",
-        ]
-    )
+@pytest.mark.parametrize(
+    "last_read, reason",
+    [(b"", "peer closed"), (BluetoothServerError("timeout"), "receive failed")],
+)
+def test_server_closes_on_incomplete_payload(last_read, reason) -> None:
+    socket_manager = StubSocketManager([b"10:short", last_read, b"4:data"])
     sink = StubSink()
     server = BluetoothServer(
-        ServerSettings(),
-        deserializer=StubDeserializer(output={"message": "data"}),
+        deserializer=StubDeserializer(output=None), sink=sink, socket_manager=socket_manager
+    )
+    server.start()
+    with pytest.raises(BluetoothServerError, match=f"got 5 of 10 bytes; {reason}") as error:
+        server.receive_once()
+    if isinstance(last_read, BluetoothServerError):
+        assert error.value.__cause__ is last_read
+    assert socket_manager.closed
+    assert socket_manager.sent_messages == []
+    assert sink.persisted == []
+    with pytest.raises(BluetoothServerError, match="must be started"):
+        server.receive_once()
+
+
+def test_server_rejects_oversized_frame_before_reading_more() -> None:
+    socket_manager = StubSocketManager([b"99999999999:"])
+    sink = StubSink()
+    server = BluetoothServer(
+        ServerSettings(max_payload_size=800),
+        deserializer=StubDeserializer(output=None),
         sink=sink,
         socket_manager=socket_manager,
     )
-
     server.start()
-    server.receive_once()
-    server.stop()
-
-    # First send should be a resend request, second should be ack.
-    assert socket_manager.sent_messages[0] == b"CorruptedBufferResend"
-    assert socket_manager.sent_messages[-1] == b"DataReceived"
-    assert sink.persisted == [{"message": "data"}]
+    with pytest.raises(BluetoothServerError, match="99999999999 exceeds maximum of 800"):
+        server.receive_once()
+    assert socket_manager.receive_sizes == [1024]
+    assert socket_manager.closed
+    assert socket_manager.sent_messages == []
+    assert sink.persisted == []
 
 
 @pytest.mark.parametrize(
@@ -154,17 +173,28 @@ def test_server_requests_resend_on_invalid_length_prefix(
     assert result == {"message": "data"}
 
 
-def test_server_stops_after_bounded_resend_attempts() -> None:
-    # A fragmented/desynchronized stream must fail loudly instead of retrying
-    # forever and emitting an unbounded number of control messages.
-    socket_manager = StubSocketManager(
-        payloads=[
-            b"800:" + (b"x" * 664),
-            b"x" * 136,
-            b"x" * 136,
-            b"x" * 136,
-        ]
+def test_server_accumulates_fragmented_payload_at_limit() -> None:
+    socket_manager = StubSocketManager([b"800:" + b"x" * 664, b"x" * 136])
+
+    class IdentityDeserializer:
+        def deserialize(self, payload: bytes) -> bytes:
+            return payload
+
+    server = BluetoothServer(
+        ServerSettings(max_payload_size=800),
+        deserializer=IdentityDeserializer(),
+        sink=StubSink(),
+        socket_manager=socket_manager,
     )
+    server.start()
+    assert server.receive_once() == b"x" * 800
+    server.stop()
+    assert socket_manager.receive_sizes == [1024, 136]
+    assert socket_manager.sent_messages == [b"DataReceived"]
+
+
+def test_server_stops_after_bounded_resend_attempts() -> None:
+    socket_manager = StubSocketManager([b"", b"missing", b"", b"missing"])
     sink = StubSink()
     server = BluetoothServer(
         ServerSettings(max_resend_attempts=3),
@@ -179,8 +209,53 @@ def test_server_stops_after_bounded_resend_attempts() -> None:
     server.stop()
 
     assert socket_manager.sent_messages == [
-        b"CorruptedBufferResend",
-        b"DelimiterMissingBufferResend",
-        b"DelimiterMissingBufferResend",
+        b"EmptyBufferResend", b"DelimiterMissingBufferResend", b"EmptyBufferResend"
     ]
     assert sink.persisted == []
+
+
+def test_server_receives_payload_larger_than_buffer_size() -> None:
+    body = bytes(range(256)) * 20  # 5120 bytes, five times the default buffer
+    frame = f"{len(body)}:".encode() + body
+    first_read = frame[:1024]
+    rest = frame[1024:]
+    socket_manager = StubSocketManager(
+        payloads=[first_read] + [rest[i : i + 1024] for i in range(0, len(rest), 1024)]
+    )
+    received: List[bytes] = []
+
+    class RecordingDeserializer:
+        def deserialize(self, payload: bytes) -> Any:
+            received.append(payload)
+            return {"size": len(payload)}
+
+    server = BluetoothServer(
+        ServerSettings(),
+        deserializer=RecordingDeserializer(),
+        sink=StubSink(),
+        socket_manager=socket_manager,
+    )
+
+    server.start()
+    result = server.receive_once()
+    server.stop()
+
+    assert received == [body]
+    assert result == {"size": len(body)}
+    assert socket_manager.sent_messages == [b"DataReceived"]
+
+
+def test_server_follow_up_read_requests_only_missing_bytes() -> None:
+    socket_manager = StubSocketManager(payloads=[b"10:ab", b"cd", b"efghij"])
+    server = BluetoothServer(
+        ServerSettings(),
+        deserializer=StubDeserializer(output={"message": "data"}),
+        sink=StubSink(),
+        socket_manager=socket_manager,
+    )
+
+    server.start()
+    server.receive_once()
+    server.stop()
+
+    assert socket_manager.receive_sizes == [1024, 8, 6]

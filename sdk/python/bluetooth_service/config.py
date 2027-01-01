@@ -21,10 +21,11 @@ class ServerSettings:
 
     # Acknowledgement / retry protocol messages
     resend_empty_message: str = "EmptyBufferResend"
+    # Kept for existing callers. The server no longer sends this token.
     resend_corrupt_message: str = "CorruptedBufferResend"
     delimiter_missing_message: str = "DelimiterMissingBufferResend"
     acknowledge_message: str = "DataReceived"
-    max_resend_attempts: int = 3
+    max_resend_attempts: int = 3  # Resends after the initial send.
 
     # Timeouts (seconds). None means blocking behaviour.
     accept_timeout: Optional[float] = None
@@ -36,3 +37,5 @@ class ServerSettings:
 
     # For future extension (correlation IDs, tenant IDs, etc.)
     extra_metadata: dict[str, str] = field(default_factory=dict)
+
+    max_payload_size: int = 16 * 1024 * 1024  # bytes
