@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -76,19 +77,32 @@ func BuildSpecs(id identity.Identity, c *client.Client, dryRun bool) *tools.Regi
 				in.TimeoutSeconds = 5
 			}
 			devices := []protocol.Device{}
+			var decodeErr error
 			err := c.Stream(ctx, protocol.MethodDiscover, protocol.DiscoverParams{
 				Transport:      in.Transport,
 				TimeoutSeconds: in.TimeoutSeconds,
 			}, func(ev map[string]any) {
 				var d protocol.Device
-				if e := client.Decode(ev, &d); e == nil {
-					devices = append(devices, d)
+				if err := client.Decode(ev, &d); err != nil {
+					if decodeErr == nil {
+						decodeErr = fmt.Errorf("decode discovery event: %w", err)
+					}
+					return
 				}
+				devices = append(devices, d)
 			})
 			if err != nil {
-				return errResult(err), nil
+				return errResult(errors.Join(err, decodeErr)), nil
 			}
-			return jsonResult(map[string]any{"devices": devices, "count": len(devices)})
+			result := map[string]any{"devices": devices, "count": len(devices)}
+			if decodeErr == nil {
+				return jsonResult(result)
+			}
+			// Keep the devices that decoded, but never report a partial scan as success.
+			result["error"] = decodeErr.Error()
+			res, err := jsonResult(result)
+			res.IsError = true
+			return res, err
 		},
 	))
 	reg.Add(send)
